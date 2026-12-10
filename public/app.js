@@ -1111,24 +1111,175 @@ async function loadStatus() {
 }
 
 async function loadPrograms() {
-    if (!connected || !activeRobotId) return;
+    const progNameEl = document.getElementById("progName");
+    const progStatusEl = document.getElementById("progReadStatus");
+    const alertBox = document.getElementById("progAlertBox");
+    const robotBadge = document.getElementById("progRobotBadge");
+
+    if (!activeRobotId) {
+        if (progNameEl) progNameEl.innerText = "--";
+        setValue("progReadStatus", "No Robot Selected");
+        setValue("pmProg", "Please select a robot from the top selector");
+        setValue("pmConnState", "None");
+        if (robotBadge) robotBadge.innerText = "No robot selected";
+        if (alertBox) {
+            alertBox.style.display = "block";
+            alertBox.style.backgroundColor = "rgba(243, 156, 18, 0.15)";
+            alertBox.style.border = "1px solid #f39c12";
+            alertBox.style.color = "#f39c12";
+            alertBox.innerText = "No robot selected. Please choose a robot from the header dropdown.";
+        }
+        return;
+    }
+
+    const robotObj = configuredRobots.find(r => r.id === activeRobotId);
+    const robotName = robotObj?.name || activeRobotId;
+    if (robotBadge) robotBadge.innerText = `Target Robot: ${robotName} (${activeRobotId})`;
+
+    // Check connection state
+    const isConn = connectedRobots.has(activeRobotId);
+    setValue("pmConnState", isConn ? "Connected" : "Disconnected");
+
+    if (!isConn) {
+        setValue("progName", "Disconnected");
+        setValue("progMode", "Disconnected");
+        setValue("progOverride", "--");
+        setValue("pmProg", "Robot is not connected (No active OPC UA session)");
+        setValue("pmMode", "--");
+        setValue("pmOverride", "--");
+        setValue("pmRobot", `${robotName} (${activeRobotId})`);
+        setValue("progLastUpdate", new Date().toLocaleTimeString());
+        setValue("pmTimestamp", "--");
+
+        if (alertBox) {
+            alertBox.style.display = "block";
+            alertBox.style.backgroundColor = "rgba(231, 76, 60, 0.15)";
+            alertBox.style.border = "1px solid #e74c3c";
+            alertBox.style.color = "#e74c3c";
+            alertBox.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Robot <b>${escapeHtml(robotName)}</b> is currently disconnected. Connect via Fleet Dashboard or Robot Manager to read active program telemetry.`;
+        }
+        await loadFleetPrograms();
+        return;
+    }
 
     try {
-        const res = await fetch(`/api/programs/${activeRobotId}`);
+        const res = await fetch(`/api/programs/${encodeURIComponent(activeRobotId)}`);
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.message || `HTTP ${res.status}: Failed to read program`);
+        }
+
+        const data = await res.json();
+        const progVal = data.currentProgram !== undefined && data.currentProgram !== null
+            ? data.currentProgram
+            : (data.program?.currentProgram ?? data.data?.currentProgram ?? null);
+
+        const modeVal = data.mode || "--";
+        const overrideVal = data.overrideFormatted || (data.override !== null && data.override !== undefined ? `${data.override}%` : "--");
+        const timestamp = data.timestamp || new Date().toISOString();
+
+        setValue("pmRobot", `${robotName} (${activeRobotId})`);
+        setValue("pmConnState", "Connected");
+        setValue("pmTimestamp", new Date(timestamp).toLocaleString());
+        setValue("progLastUpdate", new Date().toLocaleTimeString());
+
+        if (data.success) {
+            const displayVal = progVal && String(progVal).trim() !== "" ? String(progVal).trim() : "No Program Loaded";
+            setValue("progName", displayVal);
+            setValue("pmProg", displayVal);
+            setValue("progMode", modeVal);
+            setValue("pmMode", modeVal);
+            setValue("progOverride", overrideVal);
+            setValue("pmOverride", overrideVal);
+
+            if (alertBox) {
+                alertBox.style.display = "none";
+            }
+        } else {
+            const errorMsg = data.error || data.message || "Communication Error";
+            setValue("progName", "Communication Error");
+            setValue("pmProg", `Communication Error: ${errorMsg}`);
+            setValue("progMode", modeVal);
+            setValue("pmMode", modeVal);
+            setValue("progOverride", overrideVal);
+            setValue("pmOverride", overrideVal);
+
+            if (alertBox) {
+                alertBox.style.display = "block";
+                alertBox.style.backgroundColor = "rgba(231, 76, 60, 0.15)";
+                alertBox.style.border = "1px solid #e74c3c";
+                alertBox.style.color = "#e74c3c";
+                alertBox.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> OPC UA Read Error for <b>${escapeHtml(robotName)}</b>: ${escapeHtml(errorMsg)}`;
+            }
+        }
+    } catch (err) {
+        setValue("progName", "Communication Error");
+        setValue("pmProg", `Request Failed: ${err.message}`);
+        setValue("progLastUpdate", new Date().toLocaleTimeString());
+
+        if (alertBox) {
+            alertBox.style.display = "block";
+            alertBox.style.backgroundColor = "rgba(231, 76, 60, 0.15)";
+            alertBox.style.border = "1px solid #e74c3c";
+            alertBox.style.color = "#e74c3c";
+            alertBox.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> Failed to communicate with server: ${escapeHtml(err.message)}`;
+        }
+    }
+
+    await loadFleetPrograms();
+}
+
+async function loadFleetPrograms() {
+    const container = document.getElementById("fleetProgramsContainer");
+    if (!container) return;
+
+    try {
+        const res = await fetch("/api/programs/all");
         if (!res.ok) return;
 
         const data = await res.json();
-        const p = data.program || {};
+        const robotList = data.robots || [];
 
-        setValue("progName", p.currentProgram || "--");
-        setValue("progSpeed", p.speed !== undefined && p.speed !== null ? p.speed : "--");
-        setValue("progMode", p.mode || "--");
-        setValue("progStatus", p.programStatus || "--");
+        if (robotList.length === 0) {
+            container.innerHTML = `<p class="empty-state">No robots configured.</p>`;
+            return;
+        }
 
-        setValue("pmProg", p.currentProgram || "--");
-        setValue("pmSpeed", p.speed !== undefined && p.speed !== null ? p.speed : "--");
-        setValue("pmMode", p.mode || "--");
-        setValue("pmStatus", p.programStatus || "--");
+        let html = `<table class="custom-table">
+            <thead>
+                <tr>
+                    <th style="width: 140px;">Robot ID</th>
+                    <th>Robot Name</th>
+                    <th style="width: 130px;">Connection</th>
+                    <th style="width: 120px;">Mode</th>
+                    <th>Current Program</th>
+                    <th style="width: 110px;">Override</th>
+                </tr>
+            </thead>
+            <tbody>`;
+
+        robotList.forEach(r => {
+            const rObj = configuredRobots.find(c => c.id === r.robotId) || {};
+            const rName = rObj.name || r.robotId;
+            const isConn = Boolean(r.connected);
+            const mode = r.mode || "--";
+            const prog = r.currentProgram || (isConn ? "None" : "--");
+            const override = r.overrideFormatted || (r.override !== null && r.override !== undefined ? `${r.override}%` : "--");
+
+            html += `
+                <tr>
+                    <td><b>${escapeHtml(r.robotId)}</b></td>
+                    <td>${escapeHtml(rName)}</td>
+                    <td><span class="badge-${isConn ? 'on' : 'off'}">${isConn ? 'CONNECTED' : 'DISCONNECTED'}</span></td>
+                    <td><b>${escapeHtml(mode)}</b></td>
+                    <td style="font-family: 'JetBrains Mono', monospace;">${escapeHtml(prog)}</td>
+                    <td>${escapeHtml(override)}</td>
+                </tr>
+            `;
+        });
+
+        html += `</tbody></table>`;
+        container.innerHTML = html;
     } catch {}
 }
 
@@ -1859,10 +2010,9 @@ async function loadAlarms() {
                 let html = `<table class="custom-table">
                     <thead>
                         <tr>
-                            <th style="width: 140px;">Alarm Code</th>
                             <th>Description</th>
-                            <th style="width: 120px;">Robot</th>
-                            <th style="width: 180px;">Detected Time</th>
+                            <th style="width: 140px;">Robot</th>
+                            <th style="width: 200px;">Timestamp</th>
                             <th style="width: 100px;">Status</th>
                         </tr>
                     </thead>
@@ -1871,8 +2021,7 @@ async function loadAlarms() {
                 activeAlarms.forEach(a => {
                     html += `
                         <tr>
-                            <td><span class="val-pill" style="font-size: 11px; background: var(--status-danger-bg); color: var(--fanuc-red); border-color: var(--fanuc-red);">${escapeHtml(a.code || "ALARM")}</span></td>
-                            <td><b style="color: var(--text-primary);">${escapeHtml(a.description)}</b></td>
+                            <td><b style="color: var(--text-primary); font-family: 'JetBrains Mono', monospace;">${escapeHtml(a.description)}</b></td>
                             <td>${escapeHtml(result.robotName || activeRobotId)}</td>
                             <td>${a.timestamp ? new Date(a.timestamp).toLocaleString() : new Date().toLocaleString()}</td>
                             <td><span class="badge-off" style="font-size: 10px; padding: 2px 6px;">Active</span></td>
@@ -1885,11 +2034,11 @@ async function loadAlarms() {
             }
         } else {
             if (badge) {
-                badge.className = "badge-on";
-                badge.innerText = "🟢 NO ACTIVE ALARMS";
+                badge.className = "badge-na";
+                badge.innerText = "Alarm Data Unavailable";
             }
             if (activeContainer) {
-                activeContainer.innerHTML = `<p class="empty-state">No Active Alarms currently detected on this robot controller.</p>`;
+                activeContainer.innerHTML = `<p class="empty-state" style="padding: 16px; color: var(--text-muted, #888); font-style: italic;">Alarm data is not available from the current FANUC OPC UA server.</p>`;
             }
         }
 
@@ -1907,11 +2056,11 @@ function renderAlarmHistory(history) {
     const valid = Array.isArray(history) ? history.filter(a => {
         if (!a || !a.description) return false;
         const d = String(a.description).trim().toLowerCase();
-        return d !== "" && d !== "null" && d !== "undefined" && d !== "[]";
+        return d !== "" && d !== "null" && d !== "undefined" && d !== "[]" && d !== "no alarm" && d !== "not exposed" && d !== "alarm data unavailable" && d !== "none";
     }) : [];
 
     if (valid.length === 0) {
-        container.innerHTML = `<tr><td colspan="6" class="empty-state">No alarm records found matching criteria in SQLite database.</td></tr>`;
+        container.innerHTML = `<tr><td colspan="5" class="empty-state">No alarm records found matching criteria in SQLite database.</td></tr>`;
         return;
     }
 
@@ -1926,7 +2075,6 @@ function renderAlarmHistory(history) {
                 <td>${firstSeenStr}</td>
                 <td>${resolvedStr}</td>
                 <td><span class="val-pill" style="font-size: 11px;">${escapeHtml(robotLabel)}</span></td>
-                <td><code style="color: ${isAct ? "var(--fanuc-red)" : "var(--text-secondary)"}; font-weight: 700;">${escapeHtml(a.alarm_code || "ALARM")}</code></td>
                 <td><b>${escapeHtml(String(a.description).replace(/^\["|"\]$/g, '').replace(/^\[|\]$/g, '').trim())}</b></td>
                 <td>
                     <span class="badge-${isAct ? "off" : "on"}" style="font-size: 10px; padding: 2px 6px;">
@@ -1944,7 +2092,7 @@ function exportAlarmHistoryCsv() {
         return;
     }
 
-    const headers = ["ID", "First Seen", "Resolved At", "Robot ID", "Robot Name", "Robot IP", "Alarm Code", "Description", "Status"];
+    const headers = ["ID", "First Seen", "Resolved At", "Robot ID", "Robot Name", "Robot IP", "Description", "Status"];
     const rows = currentAlarmHistoryCache.map(a => [
         a.id || "",
         a.first_seen || "",
@@ -1952,7 +2100,6 @@ function exportAlarmHistoryCsv() {
         a.robot_id || "",
         `"${(a.robot_name || "").replace(/"/g, '""')}"`,
         a.robot_ip || "",
-        a.alarm_code || "",
         `"${(a.description || "").replace(/"/g, '""')}"`,
         a.status || ""
     ]);
@@ -2565,11 +2712,11 @@ function startPollingLoop() {
         if (activePageId === "dashboard") {
             await loadAllRobotsSummary();
             if (connected) await loadStatus();
+        } else if (activePageId === "programs") {
+            await loadPrograms();
         } else if (connected) {
             if (activePageId === "io" || activePageId === "registers") {
                 await loadIO();
-            } else if (activePageId === "programs") {
-                await loadPrograms();
             } else if (activePageId === "alarms") {
                 await loadAlarms();
             } else if (activePageId === "robot") {

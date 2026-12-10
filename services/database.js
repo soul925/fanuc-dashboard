@@ -87,7 +87,7 @@ function syncAlarmState(robotId, robotName, robotIp, activeAlarmsList = [], curr
     try {
         // 1. Get all currently Active records in database for this robot
         const activeRowsStmt = db.prepare(`
-            SELECT id, alarm_code, description 
+            SELECT id, description 
             FROM alarm_history 
             WHERE robot_id = ? AND status = 'Active'
         `);
@@ -97,15 +97,22 @@ function syncAlarmState(robotId, robotName, robotIp, activeAlarmsList = [], curr
 
         // 2. Process each currently observed active alarm
         activeAlarmsList.forEach(alarm => {
-            const code = (alarm.code || "ALARM").trim().toUpperCase();
             const desc = (alarm.description || "").trim();
-            if (!desc || desc.toLowerCase() === "null" || desc.toLowerCase() === "undefined" || desc === "[]") {
+            // Strictly reject null, undefined, empty, or placeholder strings
+            if (!desc || 
+                desc.toLowerCase() === "null" || 
+                desc.toLowerCase() === "undefined" || 
+                desc === "[]" ||
+                desc.toLowerCase() === "no alarm" ||
+                desc.toLowerCase() === "not exposed" ||
+                desc.toLowerCase() === "alarm data unavailable" ||
+                desc.toLowerCase() === "none") {
                 return;
             }
 
             // Find matching active record in DB
             const existing = dbActiveRows.find(row => 
-                row.alarm_code === code && row.description === desc && !matchedDbIds.has(row.id)
+                row.description === desc && !matchedDbIds.has(row.id)
             );
 
             if (existing) {
@@ -118,12 +125,12 @@ function syncAlarmState(robotId, robotName, robotIp, activeAlarmsList = [], curr
                 `);
                 updateStmt.run(ts, rName, rIp, existing.id);
             } else {
-                // New alarm event: insert new record
+                // New real alarm event: insert new record
                 const insertStmt = db.prepare(`
-                    INSERT INTO alarm_history (robot_id, robot_name, robot_ip, alarm_code, description, status, first_seen, last_seen)
-                    VALUES (?, ?, ?, ?, ?, 'Active', ?, ?)
+                    INSERT INTO alarm_history (robot_id, robot_name, robot_ip, description, status, first_seen, last_seen)
+                    VALUES (?, ?, ?, ?, 'Active', ?, ?)
                 `);
-                insertStmt.run(rId, rName, rIp, code, desc, ts, ts);
+                insertStmt.run(rId, rName, rIp, desc, ts, ts);
             }
         });
 
@@ -163,9 +170,11 @@ function getAlarmHistory(options = {}) {
         }
 
         let query = `
-            SELECT id, robot_id, robot_name, robot_ip, alarm_code, description, status, first_seen, last_seen, created_at, resolved_at 
+            SELECT id, robot_id, robot_name, robot_ip, description, status, first_seen, last_seen, created_at, resolved_at 
             FROM alarm_history 
-            WHERE description IS NOT NULL AND description != '' AND description != 'null'
+            WHERE description IS NOT NULL 
+              AND TRIM(description) != '' 
+              AND LOWER(description) NOT IN ('null', 'undefined', 'no alarm', 'not exposed', 'alarm data unavailable', 'none', '[]')
         `;
         const params = [];
 
@@ -180,9 +189,9 @@ function getAlarmHistory(options = {}) {
         }
 
         if (search) {
-            query += ` AND (LOWER(description) LIKE ? OR LOWER(alarm_code) LIKE ? OR LOWER(robot_id) LIKE ? OR LOWER(robot_name) LIKE ?)`;
+            query += ` AND (LOWER(description) LIKE ? OR LOWER(robot_id) LIKE ? OR LOWER(robot_name) LIKE ?)`;
             const sParam = `%${search}%`;
-            params.push(sParam, sParam, sParam, sParam);
+            params.push(sParam, sParam, sParam);
         }
 
         query += ` ORDER BY id DESC LIMIT ?`;

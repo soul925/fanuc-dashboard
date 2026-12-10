@@ -37,6 +37,7 @@ app.use("/api/overview", overviewRoutes);
 app.use("/api/io", ioRoutes);
 app.use("/api/registers", registerRoutes);
 app.use("/api/programs", programRoutes);
+app.use("/api/program", programRoutes);
 app.use("/api/alarms", alarmRoutes);
 app.use("/api/backup", backupRoutes);
 app.use("/api/logs", logRoutes);

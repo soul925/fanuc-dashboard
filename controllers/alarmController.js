@@ -18,7 +18,9 @@ exports.getAlarms = async (req, res) => {
                 robotName: "All Robots",
                 activeCount: 0,
                 activeAlarms: [],
+                alarmDataAvailable: false,
                 current: null,
+                message: "Alarm data is not available from the current FANUC OPC UA server.",
                 history
             });
         }

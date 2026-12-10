@@ -20,36 +20,32 @@ try {
 }
 
 /**
- * Parse an alarm string into structured { code, description, raw, status }.
- * Examples:
- *  - "SRVO-402 DCS Cart. pos. limit(No.1,G1,M0) 11" -> { code: "SRVO-402", description: "DCS Cart. pos. limit(No.1,G1,M0) 11" }
- *  - "[SYST-040] Operation mode AUTO Selected" -> { code: "SYST-040", description: "Operation mode AUTO Selected" }
- *  - "TRIAL Program Stopped" -> { code: "ALARM", description: "TRIAL Program Stopped" }
+ * Parse an alarm string into structured { description, raw, timestamp, status }.
+ * FANUC NanoUaServer exposes active alarms in ns=2;s=Alarm as an array of strings
+ * formatted as "[CODE] Description" (e.g. "SRVO-002 Teach pendant E-stop").
+ * Code and Severity are not exposed as separate OPC UA variables or attributes.
  */
-function parseAlarmEntry(entry) {
+function parseAlarmEntry(entry, timestamp) {
     if (!entry) return null;
     let raw = String(entry).trim();
     // Strip raw array brackets or quote wrappers
     raw = raw.replace(/^\["|"\]$/g, '').replace(/^\[|\]$/g, '').replace(/^"|"$/g, '').trim();
 
-    if (!raw || raw.toLowerCase() === "null" || raw.toLowerCase() === "undefined" || raw === "[]") {
+    if (!raw || 
+        raw.toLowerCase() === "null" || 
+        raw.toLowerCase() === "undefined" || 
+        raw === "[]" ||
+        raw.toLowerCase() === "no alarm" ||
+        raw.toLowerCase() === "not exposed" ||
+        raw.toLowerCase() === "alarm data unavailable" ||
+        raw.toLowerCase() === "none") {
         return null;
     }
 
-    const match = raw.match(/^\[?([A-Za-z]{3,5}-\d{2,4})\]?\s*(.*)$/);
-    if (match) {
-        return {
-            code: match[1].toUpperCase(),
-            description: match[2].trim() || match[1],
-            raw,
-            status: "Active"
-        };
-    }
-
     return {
-        code: "ALARM",
         description: raw,
         raw,
+        timestamp: timestamp || new Date().toISOString(),
         status: "Active"
     };
 }
@@ -58,7 +54,7 @@ function parseAlarmEntry(entry) {
  * Clean and normalize raw OPC UA alarm variants into structured alarm objects.
  * Strictly ignores nulls, empty entries, and pseudo-null representations.
  */
-function normalizeAlarms(value) {
+function normalizeAlarms(value, timestamp) {
     if (value === null || value === undefined) {
         return [];
     }
@@ -69,18 +65,18 @@ function normalizeAlarms(value) {
         Array.from(value)
             .flat(Infinity)
             .forEach(item => {
-                const parsed = parseAlarmEntry(item);
+                const parsed = parseAlarmEntry(item, timestamp);
                 if (parsed) items.push(parsed);
             });
     } else if (typeof value === "object") {
         if (value.text !== undefined) {
-            const parsed = parseAlarmEntry(value.text);
+            const parsed = parseAlarmEntry(value.text, timestamp);
             if (parsed) items.push(parsed);
         } else if (value.value !== undefined) {
-            return normalizeAlarms(value.value);
+            return normalizeAlarms(value.value, timestamp);
         }
     } else {
-        const parsed = parseAlarmEntry(value);
+        const parsed = parseAlarmEntry(value, timestamp);
         if (parsed) items.push(parsed);
     }
 
@@ -101,7 +97,6 @@ async function getAlarms(robotId, options = {}) {
 
     try {
         if (!opcua.isConnected(robotId)) {
-            // When disconnected, sync with empty active list so any unresolved active alarms in DB remain until reconnected or marked
             const history = database.getAlarmHistory({ robotId, limit, search, status });
             return {
                 success: false,
@@ -110,9 +105,10 @@ async function getAlarms(robotId, options = {}) {
                 robotName,
                 activeCount: 0,
                 activeAlarms: [],
+                alarmDataAvailable: false,
                 current: null,
                 history,
-                message: "Robot not connected"
+                message: `Robot ${robotId} is not connected`
             };
         }
 
@@ -127,18 +123,21 @@ async function getAlarms(robotId, options = {}) {
                 robotName,
                 activeCount: 0,
                 activeAlarms: [],
+                alarmDataAvailable: false,
                 current: null,
                 history,
                 error: result?.error || "Failed to read alarm node"
             };
         }
 
-        const activeAlarms = normalizeAlarms(result.value);
         const alarmTimestamp = result.sourceTimestamp || result.serverTimestamp || new Date().toISOString();
         const tsString = typeof alarmTimestamp === "string" ? alarmTimestamp : alarmTimestamp.toISOString();
 
+        const activeAlarms = normalizeAlarms(result.value, tsString);
+        const hasActiveAlarms = activeAlarms.length > 0;
+
         // Sync active state transitions into SQLite:
-        // - Inserts new alarms as 'Active'
+        // - Inserts new real alarms as 'Active'
         // - Updates 'last_seen' for ongoing alarms
         // - Marks removed alarms as 'Resolved' with 'resolved_at'
         database.syncAlarmState(robotId, robotName, robotIp, activeAlarms, tsString);
@@ -151,14 +150,17 @@ async function getAlarms(robotId, options = {}) {
             robotId,
             robotName,
             robotIp,
+            nodeId: ALARM_NODE,
+            statusCode: result.statusCode || "Good (0x00000000)",
             activeCount: activeAlarms.length,
             activeAlarms,
-            current: activeAlarms.length > 0 ? {
-                code: activeAlarms[0].code,
+            alarmDataAvailable: hasActiveAlarms,
+            current: hasActiveAlarms ? {
                 description: activeAlarms.map(a => a.description).join("\n"),
                 timestamp: tsString,
                 status: "Active"
             } : null,
+            message: hasActiveAlarms ? undefined : "Alarm data is not available from the current FANUC OPC UA server.",
             history
         };
     } catch (err) {
@@ -171,6 +173,7 @@ async function getAlarms(robotId, options = {}) {
             robotName,
             activeCount: 0,
             activeAlarms: [],
+            alarmDataAvailable: false,
             current: null,
             history,
             error: err.message

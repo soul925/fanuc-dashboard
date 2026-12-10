@@ -379,56 +379,77 @@
         <section id="programs" class="page">
 
             <div class="page-header">
-                <h2>Program Telemetry Monitor</h2>
+                <div>
+                    <h2>Program Telemetry Monitor</h2>
+                    <span id="progRobotBadge" style="font-size: 0.85rem; color: var(--text-muted, #888);">Select a connected robot to view active program</span>
+                </div>
                 <div class="toolbar">
-                    <button onclick="loadPrograms()"><i class="fa-solid fa-rotate"></i> Refresh Program</button>
+                    <button class="btn-sm btn-primary" onclick="loadPrograms()"><i class="fa-solid fa-rotate"></i> Refresh Program</button>
                 </div>
             </div>
 
-            <div class="cards-grid">
-                <div class="card">
-                    <h3>Current Program</h3>
-                    <p id="progName">--</p>
+            <div id="progAlertBox" style="display: none; padding: 12px 16px; border-radius: 6px; margin-bottom: 20px; font-weight: 500;"></div>
+
+            <!-- Program Telemetry Cards -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 18px;">
+                <div class="card" style="border-left: 4px solid var(--accent, #f39c12); margin-bottom: 0;">
+                    <div style="font-size: 0.85rem; text-transform: uppercase; color: var(--text-muted, #888); font-weight: 600;">Current Program</div>
+                    <div id="progName" style="font-size: 2rem; font-weight: 700; margin: 10px 0; font-family: 'JetBrains Mono', monospace; word-break: break-all;">--</div>
+                    <div style="font-size: 0.75rem; color: var(--text-muted, #888);">Node: <code>ns=3;i=40016</code></div>
                 </div>
 
-                <div class="card">
-                    <h3>Program Speed</h3>
-                    <p id="progSpeed">--</p>
+                <div class="card" style="border-left: 4px solid #2ecc71; margin-bottom: 0;">
+                    <div style="font-size: 0.85rem; text-transform: uppercase; color: var(--text-muted, #888); font-weight: 600;">Operating Mode</div>
+                    <div id="progMode" style="font-size: 1.8rem; font-weight: 700; margin: 10px 0; font-family: 'JetBrains Mono', monospace;">--</div>
+                    <div style="font-size: 0.75rem; color: var(--text-muted, #888);">Node: <code>ns=2;s=ModeState</code></div>
                 </div>
 
-                <div class="card">
-                    <h3>Robot Mode</h3>
-                    <p id="progMode">--</p>
-                </div>
-
-                <div class="card">
-                    <h3>Program Status</h3>
-                    <p id="progStatus">--</p>
+                <div class="card" style="border-left: 4px solid #3498db; margin-bottom: 0;">
+                    <div style="font-size: 0.85rem; text-transform: uppercase; color: var(--text-muted, #888); font-weight: 600;">Speed Override</div>
+                    <div id="progOverride" style="font-size: 1.8rem; font-weight: 700; margin: 10px 0; font-family: 'JetBrains Mono', monospace;">--</div>
+                    <div style="font-size: 0.75rem; color: var(--text-muted, #888);">Node: <code>ns=3;i=30003</code></div>
                 </div>
             </div>
 
+            <!-- Detailed Telemetry Table -->
             <div class="card" style="margin-top: 20px;">
-                <h3>Program Execution Details</h3>
+                <h3>Active Robot Program Telemetry</h3>
                 <table class="custom-table">
                     <tbody>
                         <tr>
-                            <td style="width: 240px;"><b>Loaded Program Name</b></td>
-                            <td id="pmProg">--</td>
+                            <td style="width: 260px;"><b>Target Robot</b></td>
+                            <td><span id="pmRobot">--</span></td>
                         </tr>
                         <tr>
-                            <td><b>Program Speed / Override</b></td>
-                            <td id="pmSpeed">--</td>
+                            <td><b>Current Program</b></td>
+                            <td><span id="pmProg" style="font-family: 'JetBrains Mono', monospace; font-weight: 600;">--</span></td>
                         </tr>
                         <tr>
-                            <td><b>Robot Mode (ModeState)</b></td>
-                            <td id="pmMode">--</td>
+                            <td><b>Operating Mode</b></td>
+                            <td><span id="pmMode" style="font-family: 'JetBrains Mono', monospace; font-weight: 600;">--</span></td>
                         </tr>
                         <tr>
-                            <td><b>Program Execution Status</b></td>
-                            <td id="pmStatus">--</td>
+                            <td><b>Speed Override</b></td>
+                            <td><span id="pmOverride" style="font-family: 'JetBrains Mono', monospace; font-weight: 600;">--</span></td>
+                        </tr>
+                        <tr>
+                            <td><b>Connection State</b></td>
+                            <td><span id="pmConnState">--</span></td>
+                        </tr>
+                        <tr>
+                            <td><b>Last Read</b></td>
+                            <td><span id="pmTimestamp">--</span></td>
                         </tr>
                     </tbody>
                 </table>
+            </div>
+
+            <!-- Fleet Program Status Table -->
+            <div class="card" style="margin-top: 20px;">
+                <h3>Fleet Multi-Robot Program Status</h3>
+                <div id="fleetProgramsContainer" style="overflow-x: auto;">
+                    <p class="empty-state">Loading fleet program telemetry...</p>
+                </div>
             </div>
 
         </section>
@@ -456,7 +477,7 @@
                 </div>
 
                 <div id="activeAlarmsContainer" class="table-responsive">
-                    <p id="alarmDescription" class="empty-state">No Active Alarms detected.</p>
+                    <p id="alarmDescription" class="empty-state" style="padding: 16px; color: var(--text-muted, #888); font-style: italic;">Alarm data is not available from the current FANUC OPC UA server.</p>
                 </div>
             </div>
 
@@ -503,17 +524,16 @@
                     <table class="custom-table">
                         <thead style="position: sticky; top: 0; background: var(--bg-surface); z-index: 2;">
                             <tr>
-                                <th style="width: 170px;">First Seen (Timestamp)</th>
-                                <th style="width: 170px;">Resolved At</th>
-                                <th style="width: 120px;">Robot</th>
-                                <th style="width: 130px;">Alarm Code</th>
+                                <th style="width: 180px;">First Seen (Timestamp)</th>
+                                <th style="width: 180px;">Resolved At</th>
+                                <th style="width: 140px;">Robot</th>
                                 <th>Description</th>
-                                <th style="width: 100px;">Status</th>
+                                <th style="width: 110px;">Status</th>
                             </tr>
                         </thead>
                         <tbody id="alarmHistory">
                             <tr>
-                                <td colspan="6" class="empty-state">Loading alarm records...</td>
+                                <td colspan="5" class="empty-state">Loading alarm records...</td>
                             </tr>
                         </tbody>
                     </table>
